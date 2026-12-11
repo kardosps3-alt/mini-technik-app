@@ -56,7 +56,21 @@ const cols=['monday','tuesday','wednesday','thursday','friday','saturday','sunda
 const plus=(d,n)=>{let x=new Date(d+'T12:00:00');x.setDate(x.getDate()+n);return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')};
 const monday=d=>{let x=new Date(d+'T12:00:00');return plus(d,-((x.getDay()+6)%7))};
 const toDays=v=>cols.map((c,i)=>({day_date:plus(v.week_start,i),work_hours:Number(v[c]||0),travel_hours:Number(v['travel_'+c]||0),project:(Number(v[c]||0)+Number(v['travel_'+c]||0)>0)?String(v['project_'+c]||''):''}));
-function buildDays(data=[]){$('days').innerHTML=labels.map((name,i)=>`<div class="day"><span>${name} <small id="date${i}"></small></span><input id="p${i}" type="text" aria-label="Miesto práce ${name}" placeholder="Miesto" value="${esc(data[i]?.project||'')}"><input aria-label="Práca ${name}" id="w${i}" type="number" min="0" max="99" step="1" value="${Number(data[i]?.work_hours||0)}"><input aria-label="Cesta ${name}" id="t${i}" type="number" min="0" max="99" step="1" value="${Number(data[i]?.travel_hours||0)}"></div>`).join('');for(let i=0;i<7;i++)for(const k of ['w','t'])$(k+i).addEventListener('input',sum);dates();sum()}
+let sharedJobLoad=null;
+function refreshSharedJobs(){
+ if(!user||!(profile?.approved===true||profile?.status==='approved'))return Promise.resolve();
+ if(sharedJobLoad)return sharedJobLoad;
+ const uid=user.id;
+ sharedJobLoad=(async()=>{try{
+  let names=[],offset=0;
+  for(;;){const r=await db.from('shared_report_jobs').select('name').order('job_key').range(offset,offset+499);if(r.error)throw r.error;names.push(...r.data.map(x=>x.name));if(r.data.length<500)break;offset+=500;}
+  if(user?.id!==uid)return;
+  const list=$('sharedReportJobNames');if(!list)return;
+  list.replaceChildren(...names.sort((a,b)=>a.localeCompare(b,'sk')).map(name=>{const o=document.createElement('option');o.value=name;return o;}));
+ }catch(e){console.warn('Spoločný zoznam zákaziek:',e.message);}})().finally(()=>{sharedJobLoad=null;});
+ return sharedJobLoad;
+}
+function buildDays(data=[]){$('days').innerHTML=labels.map((name,i)=>`<div class="day"><span>${name} <small id="date${i}"></small></span><input id="p${i}" type="text" list="sharedReportJobNames" autocomplete="off" aria-label="Miesto práce ${name}" placeholder="Miesto" value="${esc(data[i]?.project||'')}"><input aria-label="Práca ${name}" id="w${i}" type="number" min="0" max="99" step="1" value="${Number(data[i]?.work_hours||0)}"><input aria-label="Cesta ${name}" id="t${i}" type="number" min="0" max="99" step="1" value="${Number(data[i]?.travel_hours||0)}"></div>`).join('')+'<datalist id="sharedReportJobNames"></datalist>';for(let i=0;i<7;i++)$('p'+i).addEventListener('focus',refreshSharedJobs);void refreshSharedJobs();for(let i=0;i<7;i++)for(const k of ['w','t'])$(k+i).addEventListener('input',sum);dates();sum()}
 function dates(){if(!$('week').value)return;for(let i=0;i<7;i++)$('date'+i).textContent=invoiceDate(plus(monday($('week').value),i))}
 function hours(){return labels.map((_,i)=>({day_date:plus(monday($('week').value),i),work_hours:Number($('w'+i).value||0),travel_hours:Number($('t'+i).value||0),project:(Number($('w'+i).value||0)+Number($('t'+i).value||0)>0)?$('p'+i).value.trim():''}))}
 function sum(){const a=hours();$('sum').textContent=`Spolu: ${a.reduce((s,d)=>s+d.work_hours,0)} h práce, ${a.reduce((s,d)=>s+d.travel_hours,0)} h cesty`}
