@@ -740,25 +740,32 @@ function jobSummary(rows){
  for(const d of rows){const number=d.billing_number;let r=groups.get(number);if(!r){r={billing_number:number,work_hours:0,travel_hours:0};groups.set(number,r);}r.work_hours+=d.work_hours;r.travel_hours+=d.travel_hours;}
  return [...groups.values()].sort((a,b)=>jobNumberCompare(a.billing_number,b.billing_number));
 }
-function jobCode(value){return value?esc(value):'<span class="job-no-number">Bez čísla</span>';}
-function jobHeader(j,from,to){
- return `<div class="report-head"><div><h2>MiNi Technik</h2><b>SPOLOČNÝ PRACOVNÝ VÝKAZ</b></div><img class="report-logo" alt="MiNi Technik" src="${$('mainLogo').src}"></div><p class="job-meta"><b>Projekt:</b> ${esc(j.project)}<br><b>Odberateľ:</b> ${esc(j.customer)}<br><b>Objednávka:</b> ${esc(j.order_number)}<br><b>Zákazka:</b> ${esc(j.job_number)}<br><b>Obdobie:</b> ${esc(invoiceDate(from))} – ${esc(invoiceDate(to))}</p>`;
+const jobLanguage={
+ sk:{title:'SPOLOČNÝ PRACOVNÝ VÝKAZ',project:'Projekt',customer:'Odberateľ',order:'Objednávka',job:'Zákazka',period:'Obdobie',employee:'Pracovník',number:'Číslo',work:'Práca (h)',travel:'Cesta (h)',dayTotal:'Spolu za deň',summary:'Súhrn pre fakturáciu',total:'Celkom (h)',grandTotal:'CELKOM',missing:'Bez čísla',continued:'pokračovanie',page:'Strana',days:['Nedeľa','Pondelok','Utorok','Streda','Štvrtok','Piatok','Sobota']},
+ de:{title:'GEMEINSAMER ARBEITSZEITNACHWEIS',project:'Projekt',customer:'Auftraggeber',order:'Bestellnummer',job:'Auftragsnummer',period:'Zeitraum',employee:'Mitarbeiter',number:'Nummer',work:'Arbeitszeit (h)',travel:'Fahrzeit (h)',dayTotal:'Tagessumme',summary:'Abrechnungsübersicht',total:'Gesamt (h)',grandTotal:'GESAMT',missing:'Ohne Nummer',continued:'Fortsetzung',page:'Seite',days:['Sonntag','Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag']}
+};
+function jobCode(value,lang='sk'){return value?esc(value):`<span class="job-no-number">${jobLanguage[lang].missing}</span>`;}
+function jobHeader(j,from,to,lang='sk'){
+ const t=jobLanguage[lang];
+ return `<div class="report-head"><div><h2>MiNi Technik</h2><b>${t.title}</b></div><img class="report-logo" alt="MiNi Technik" src="${$('mainLogo').src}"></div><p class="job-meta"><b>${t.project}:</b> ${esc(j.project)}<br><b>${t.customer}:</b> ${esc(j.customer)}<br><b>${t.order}:</b> ${esc(j.order_number)}<br><b>${t.job}:</b> ${esc(j.job_number)}<br><b>${t.period}:</b> ${esc(invoiceDate(from))} – ${esc(invoiceDate(to))}</p>`;
 }
-function jobDayBlock(group,rows=group.items,continued=false,complete=true){
- const day=new Date(group.date+'T12:00:00').getDay(),weekday=['Nedeľa','Pondelok','Utorok','Streda','Štvrtok','Piatok','Sobota'][day];
- return `<section class="job-section"><h3 class="job-date">${weekday} – ${invoiceDate(group.date)}${continued?' (pokračovanie)':''}</h3><table class="report-table"><colgroup><col style="width:38%"><col style="width:32%"><col style="width:15%"><col style="width:15%"></colgroup><thead><tr><th class="job-name">Pracovník</th><th class="job-code">Číslo</th><th>Práca (h)</th><th>Cesta (h)</th></tr></thead><tbody>${rows.map(d=>`<tr><td class="job-name">${esc(d.name)}</td><td class="job-code">${jobCode(d.billing_number)}</td><td class="job-hours">${d.work_hours}</td><td class="job-hours">${d.travel_hours}</td></tr>`).join('')}</tbody>${complete?`<tfoot><tr class="job-day-total"><td colspan="2">Spolu za deň</td><td class="job-hours">${group.totals.work}</td><td class="job-hours">${group.totals.travel}</td></tr></tfoot>`:''}</table></section>`;
+function jobDayBlock(group,rows=group.items,continued=false,complete=true,lang='sk'){
+ const t=jobLanguage[lang];
+ const day=new Date(group.date+'T12:00:00').getDay(),weekday=t.days[day];
+ return `<section class="job-section"><h3 class="job-date">${weekday} – ${invoiceDate(group.date)}${continued?' ('+t.continued+')':''}</h3><table class="report-table"><colgroup><col style="width:38%"><col style="width:32%"><col style="width:15%"><col style="width:15%"></colgroup><thead><tr><th class="job-name">${t.employee}</th><th class="job-code">${t.number}</th><th>${t.work}</th><th>${t.travel}</th></tr></thead><tbody>${rows.map(d=>`<tr><td class="job-name">${esc(d.name)}</td><td class="job-code">${jobCode(d.billing_number,lang)}</td><td class="job-hours">${d.work_hours}</td><td class="job-hours">${d.travel_hours}</td></tr>`).join('')}</tbody>${complete?`<tfoot><tr class="job-day-total"><td colspan="2">${t.dayTotal}</td><td class="job-hours">${group.totals.work}</td><td class="job-hours">${group.totals.travel}</td></tr></tfoot>`:''}</table></section>`;
 }
-function jobSummaryBlock(rows,totals,continued=false,complete=true){
- return `<section class="job-section"><h3 class="job-summary-title">Súhrn pre fakturáciu${continued?' (pokračovanie)':''}</h3><table class="report-table"><colgroup><col style="width:43%"><col style="width:19%"><col style="width:19%"><col style="width:19%"></colgroup><thead><tr><th class="job-code">Číslo</th><th>Práca (h)</th><th>Cesta (h)</th><th>Celkom (h)</th></tr></thead><tbody>${rows.map(d=>`<tr><td class="job-code">${jobCode(d.billing_number)}</td><td class="job-hours">${d.work_hours}</td><td class="job-hours">${d.travel_hours}</td><td class="job-hours">${d.work_hours+d.travel_hours}</td></tr>`).join('')}</tbody>${complete?`<tfoot><tr class="job-grand-total"><td>CELKOM</td><td class="job-hours">${totals.work}</td><td class="job-hours">${totals.travel}</td><td class="job-hours">${totals.work+totals.travel}</td></tr></tfoot>`:''}</table></section>`;
+function jobSummaryBlock(rows,totals,continued=false,complete=true,lang='sk'){
+ const t=jobLanguage[lang];
+ return `<section class="job-section"><h3 class="job-summary-title">${t.summary}${continued?' ('+t.continued+')':''}</h3><table class="report-table"><colgroup><col style="width:43%"><col style="width:19%"><col style="width:19%"><col style="width:19%"></colgroup><thead><tr><th class="job-code">${t.number}</th><th>${t.work}</th><th>${t.travel}</th><th>${t.total}</th></tr></thead><tbody>${rows.map(d=>`<tr><td class="job-code">${jobCode(d.billing_number,lang)}</td><td class="job-hours">${d.work_hours}</td><td class="job-hours">${d.travel_hours}</td><td class="job-hours">${d.work_hours+d.travel_hours}</td></tr>`).join('')}</tbody>${complete?`<tfoot><tr class="job-grand-total"><td>${t.grandTotal}</td><td class="job-hours">${totals.work}</td><td class="job-hours">${totals.travel}</td><td class="job-hours">${totals.work+totals.travel}</td></tr></tfoot>`:''}</table></section>`;
 }
 function jobMarkup(j,rows,from,to){
  return jobHeader(j,from,to)+jobGroupDays(rows).map(g=>jobDayBlock(g)).join('')+jobSummaryBlock(jobSummary(rows),jobTotals(rows));
 }
 // Zmeraj skutočnú výšku PDF stránky, nie pevný počet pracovníkov.
 // Pri dlhom dni alebo súhrne sa zopakuje hlavička tabuľky; denný/celkový súčet je len raz.
-function jobPages(node,j,rows,from,to){
- const header=jobHeader(j,from,to),pages=[];let blocks=[];
- const markup=parts=>header+parts.join('')+'<div class="job-page-number">Strana 000/000</div>';
+function jobPages(node,j,rows,from,to,lang='sk'){
+ const t=jobLanguage[lang],header=jobHeader(j,from,to,lang),pages=[];let blocks=[];
+ const markup=parts=>header+parts.join('')+`<div class="job-page-number">${t.page} 000/000</div>`;
  const fits=parts=>{node.innerHTML=markup(parts);return node.scrollHeight<=1040;};
  const flush=()=>{if(blocks.length){pages.push(blocks.join(''));blocks=[];}};
  function addSection(items,render){
@@ -784,11 +791,11 @@ function jobPages(node,j,rows,from,to){
    if(start<items.length)flush();
   }
  }
- for(const group of jobGroupDays(rows))addSection(group.items,(items,continued,complete)=>jobDayBlock(group,items,continued,complete));
+ for(const group of jobGroupDays(rows))addSection(group.items,(items,continued,complete)=>jobDayBlock(group,items,continued,complete,lang));
  const totals=jobTotals(rows);
- addSection(jobSummary(rows),(items,continued,complete)=>jobSummaryBlock(items,totals,continued,complete));
+ addSection(jobSummary(rows),(items,continued,complete)=>jobSummaryBlock(items,totals,continued,complete,lang));
  flush();
- return pages.map((page,i)=>header+page+`<div class="job-page-number">Strana ${i+1}/${pages.length}</div>`);
+ return pages.map((page,i)=>header+page+`<div class="job-page-number">${t.page} ${i+1}/${pages.length}</div>`);
 }
 async function jobOutput(pdf){
  let node;
@@ -803,9 +810,9 @@ async function jobOutput(pdf){
   let doc=new window.jspdf.jsPDF();
   node.style.cssText='position:fixed;left:-10000px;top:0;width:740px;padding:20px;background:white;color:#171717';
   document.body.append(node);
-  node.innerHTML=jobHeader(j,from,to);
+  node.innerHTML=jobHeader(j,from,to,'de');
   const logo=node.querySelector('img');if(logo&&logo.decode)await logo.decode().catch(()=>{});
-  const pages=jobPages(node,j,a,from,to);
+  const pages=jobPages(node,j,a,from,to,'de');
   for(let i=0;i<pages.length;i++){
    node.innerHTML=pages[i];
    const pageLogo=node.querySelector('img');if(pageLogo&&pageLogo.decode)await pageLogo.decode().catch(()=>{});
