@@ -719,10 +719,10 @@ function jobPeriod(d){return d.day_date >= $('jobFrom').value && d.day_date <= $
 function jobRender(){let root=$('jobDayList');root.replaceChildren();let j=$('jobSelect').value;if(!j)return;let rows=jobDays.filter(jobPeriod).sort((a,b)=>a.day_date.localeCompare(b.day_date)||a.name.localeCompare(b.name));for(let d of rows){let a=jobAssignments.find(x=>x.source_id===d.source_id&&x.day_date===d.day_date);let el=document.createElement('div');el.className='entry';el.innerHTML=`<b>${esc(invoiceDate(d.day_date))} – ${esc(d.name)}</b><p>${esc(d.project)} | ${d.work_hours} h práce / ${d.travel_hours} h cesty</p><p>${a?'Priradené: '+esc(jobRows.find(x=>x.id===a.job_id)?.project||'zákazka'):'Nepriradené'}</p>`;let b=document.createElement('button');b.textContent=a?.job_id===j?'Odobrať priradenie':'Priradiť k vybranej zákazke';b.onclick=async()=>{b.disabled=true;try{if(a?.job_id===j)jobCheck(await db.from('customer_job_days').delete().eq('id',a.id));else{if(a&&!await miniConfirm('Presunúť deň na inú zákazku?'))return;jobCheck(await db.from('customer_job_days').upsert({source_id:d.source_id,day_date:d.day_date,job_id:j},{onConflict:'source_id,day_date'}));}await jobsLoad()}catch(e){$('jobStatus').textContent=e.message}finally{b.disabled=false}};el.append(b);root.append(el)}if(!rows.length)root.textContent='Žiadne odpracované dni v období.';}
 function jobReport(){let j=jobRows.find(x=>x.id===$('jobSelect').value);if(!j)throw Error('Vyber zákazku.');let a=jobDays.filter(d=>jobPeriod(d)&&jobAssignments.some(x=>x.job_id===j.id&&x.source_id===d.source_id&&x.day_date===d.day_date)).sort(jobSort);if(!a.length)throw Error('Žiadne priradené dni.');return {j,a};}
 
-// Hodiny naďalej pochádzajú z administrátorskej verzie, ak existuje.
-// Fakturačný údaj je vždy presne z pôvodného výkazu pracovníka.
+// Hodiny aj fakturačné číslo majú prednosť z administrátorskej verzie.
+// Ak admin číslo nevyplnil, zachová sa pôvodné číslo pracovníka.
 function jobSourceDays(original,edited,name){
- return toDays({...original,...(edited||{})}).map((d,i)=>({...d,billing_number:String(original['project_'+cols[i]]??'').trim(),source_id:String(original.id),name:name||'Meno nie je dostupné'})).filter(d=>d.work_hours+d.travel_hours>0);
+ return toDays({...original,...(edited||{})}).map((d,i)=>({...d,billing_number:String(edited?.['project_'+cols[i]]??'').trim()||String(original['project_'+cols[i]]??'').trim(),source_id:String(original.id),name:name||'Meno nie je dostupné'})).filter(d=>d.work_hours+d.travel_hours>0);
 }
 function jobNumberCompare(a,b){
  if(!a&&!b)return 0;if(!a)return 1;if(!b)return -1;
