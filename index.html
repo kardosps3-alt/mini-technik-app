@@ -832,6 +832,23 @@ function jobGo(screen){
  if(['detail','assign','report'].includes(screen)&&!jobCurrent())screen='list';
  jobScreen=screen;jobStatus('');jobRenderScreen();
 }
+function jobWorkerOverview(jobId){
+ const assignments=jobAssignments.filter(a=>jobSame(a.job_id,jobId));
+ const workers=new Map(), sources=new Map(jobWeeks.map(w=>[String(w.id),w]));
+ let total=0,missing=0;
+ for(const a of assignments){
+  const d=jobSnapshot(a);if(!d){missing++;continue;}
+  const w=sources.get(d.source_id),key=w?'id:'+w.worker_id:'name:'+d.name;
+  const r=workers.get(key)||{name:w?.name||d.name,hours:0};
+  r.hours+=d.work_hours+d.travel_hours;total+=d.work_hours+d.travel_hours;workers.set(key,r);
+ }
+ const fmt=n=>n.toLocaleString('sk-SK',{maximumFractionDigits: 4})+' h';
+ const line=(name,hours)=>'<small style="display:flex;justify-content:space-between;gap:12px"><span>'+esc(name)+'</span><b>'+fmt(hours)+'</b></small>';
+ return [...workers.values()].sort((a,b)=>a.name.localeCompare(b.name,'sk')).map(r=>line(r.name,r.hours)).join('')+
+ (!workers.size?'<small>Zatiaľ bez uložených hodín.</small>':'')+
+ '<span style="display:block;border-top:1px solid #ddd;margin-top:8px;padding-top:4px">'+line('Celkom',total)+'</span>'+
+ (missing?'<small style="color:#a30000">Pozor: '+missing+' priradení bez uložených hodín.</small>':'');
+}
 function jobRenderScreen(){
  for(const [screen,id] of Object.entries({home:'jobHome',form:'jobForm',list:'jobList',detail:'jobDetail',assign:'jobAssign',report:'jobReportScreen'}))show(id,jobScreen===screen);
  const j=jobCurrent();
@@ -841,7 +858,7 @@ function jobRenderScreen(){
   if(!jobRows.length){root.textContent='Zatiaľ nie sú vytvorené žiadne zákazky.';return;}
   for(const item of [...jobRows].sort((a,b)=>a.project.localeCompare(b.project,'sk')||String(a.job_number).localeCompare(String(b.job_number),'sk',{numeric:true}))){
    const b=document.createElement('button');b.className='job-list-button entry';b.type='button';
-   b.innerHTML='<strong>'+esc(item.project)+'</strong><small>Č. zákazky: '+esc(item.job_number)+' · Č. objednávky: '+esc(item.order_number)+'</small><small>'+esc(item.customer)+'</small>';
+   b.innerHTML='<strong>'+esc(item.project)+'</strong>'+jobWorkerOverview(item.id);
    b.onclick=()=>{jobSelected=String(item.id);jobGo('detail');};root.append(b);
   }
  }else if(jobScreen==='detail'&&j){
