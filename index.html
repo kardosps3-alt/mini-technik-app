@@ -811,7 +811,7 @@ async function jobsLoad(resetScreen=true){
   jobRows=jobs;jobAssignments=assignments;
   jobWeeks=reports.filter(v=>!jobSame(v.worker_id,uid)).map(v=>{
    const edited=vm.get(String(v.id)),name=pm.get(String(v.worker_id))||v.worker_name||'Meno nie je dostupné';
-   return {id:String(v.id),worker_id:String(v.worker_id),week_start:v.week_start,name,admin:!!edited,company_name:(edited?.company_name??v.company_name)||'',days:jobSourceDays(v,edited,name)};
+   return {id:String(v.id),worker_id:String(v.worker_id),week_start:v.week_start,name,admin:!!edited,company_name:(edited?.company_name??v.company_name)||'',originalDays:toDays(v),days:jobSourceDays(v,edited,name)};
   }).sort((a,b)=>b.week_start.localeCompare(a.week_start)||a.name.localeCompare(b.name,'sk'));
   jobDays=jobWeeks.flatMap(w=>w.days);
   jobReady=true;jobLock(false);
@@ -835,19 +835,22 @@ function jobGo(screen){
 function jobWorkerOverview(jobId){
  const assignments=jobAssignments.filter(a=>jobSame(a.job_id,jobId));
  const workers=new Map(), sources=new Map(jobWeeks.map(w=>[String(w.id),w]));
- let total=0,missing=0;
+ let total=0,originalTotal=0,missing=0,originalMissing=0;
  for(const a of assignments){
   const d=jobSnapshot(a);if(!d){missing++;continue;}
   const w=sources.get(d.source_id),key=w?'id:'+w.worker_id:'name:'+d.name;
-  const r=workers.get(key)||{name:w?.name||d.name,hours:0};
+  const r=workers.get(key)||{name:w?.name||d.name,hours:0,original:0,missing:0};
+  const o=w?.originalDays.find(x=>x.day_date===d.day_date);
+  if(o){const h=o.work_hours+o.travel_hours;r.original+=h;originalTotal+=h;}else{r.missing++;originalMissing++;}
   r.hours+=d.work_hours+d.travel_hours;total+=d.work_hours+d.travel_hours;workers.set(key,r);
  }
- const fmt=n=>n.toLocaleString('sk-SK',{maximumFractionDigits: 4})+' h';
- const line=(name,hours)=>'<small style="display:flex;justify-content:space-between;gap:12px"><span>'+esc(name)+'</span><b>'+fmt(hours)+'</b></small>';
- return [...workers.values()].sort((a,b)=>a.name.localeCompare(b.name,'sk')).map(r=>line(r.name,r.hours)).join('')+
+ const fmt=n=>n.toLocaleString('sk-SK',{maximumFractionDigits:4})+' h';
+ const line=(name,original,hours)=>'<small style="display:grid;grid-template-columns:minmax(0,1fr) 25% 25%;gap:4px;align-items:center"><span>'+esc(name)+'</span><b style="text-align:right">'+original+'</b><b style="text-align:right">'+hours+'</b></small>';
+ return line('','Originál','Admin')+[...workers.values()].sort((a,b)=>a.name.localeCompare(b.name,'sk')).map(r=>line(r.name,r.missing?'—':fmt(r.original),fmt(r.hours))).join('')+
  (!workers.size?'<small>Zatiaľ bez uložených hodín.</small>':'')+
- '<span style="display:block;border-top:1px solid #ddd;margin-top:8px;padding-top:4px">'+line('Celkom',total)+'</span>'+
- (missing?'<small style="color:#a30000">Pozor: '+missing+' priradení bez uložených hodín.</small>':'');
+ '<span style="display:block;border-top:1px solid #ddd;margin-top:8px;padding-top:4px">'+line('Celkom',originalMissing||missing?'—':fmt(originalTotal),fmt(total))+'</span>'+
+ (missing?'<small style="color:#a30000">Pozor: '+missing+' priradení bez uložených hodín.</small>':'')+
+ (originalMissing?'<small style="color:#a30000">Niektoré pôvodné výkazy nie sú dostupné.</small>':'');
 }
 function jobRenderScreen(){
  for(const [screen,id] of Object.entries({home:'jobHome',form:'jobForm',list:'jobList',detail:'jobDetail',assign:'jobAssign',report:'jobReportScreen'}))show(id,jobScreen===screen);
