@@ -1376,9 +1376,7 @@ async function miniPushDisable(){
  finally{if(user?.id===uid)miniNoticeLock(false);}
 }
 async function miniNoticeLogout(){
- if(miniNoticeApproved()&&!miniNoticeAdmin()){
-  try{await miniPushRemove();}catch(e){console.warn('Odhlásenie push:',e.message);}
- }
+ // Odhlásenie účtu neruší povolené push notifikácie.
  miniNoticeReset();
 }
 function miniNoticeInit(){
