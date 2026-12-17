@@ -154,7 +154,7 @@
   <h3>Mesačné výplaty</h3><label for="adminPayMonth">Mesiac</label><input id="adminPayMonth" type="month" onchange="adminPaySummary()">
   <div id="adminPaySummary" aria-live="polite"></div>
  </div>
- <label for="adminMoneyJob">Zákazka</label><select id="adminMoneyJob" onchange="adminMoneySelect()"></select>
+ <label id="adminMoneyJobLabel" for="adminMoneyJob">Zákazka</label><select id="adminMoneyJob" onchange="adminMoneySelect()"></select>
  <button type="button" class="secondary" onclick="adminMoneyReload()" style="margin-top:10px">Obnoviť</button>
  <p id="adminMoneyStatus" class="muted" role="status" aria-live="polite"></p>
  <div id="adminMoneyDetail" class="hidden">
@@ -163,13 +163,6 @@
   <p id="adminMoneyTotal" style="font-size:21px;font-weight:700"></p>
   <button type="button" id="adminMoneySaveRates" onclick="adminMoneySaveRates()" disabled>Uložiť sadzby</button>
   <div id="adminAccountingOnly" class="hidden">
-   <div class="entry" style="margin-top:16px">
-    <h3>Objednávka</h3>
-    <label for="adminOrderNo">Document No. / číslo objednávky</label><input id="adminOrderNo" placeholder="Zatiaľ nepridelené" oninput="adminMoneyUpdate()">
-    <label for="adminOrderAmount">Cena z objednávky – iba informatívna (€)</label><input id="adminOrderAmount" type="number" min="0" max="9999999999.99" step="0.01" inputmode="decimal" oninput="adminMoneyUpdate()">
-    <label for="adminOrderTerms">Splatnosť / platobné podmienky</label><input id="adminOrderTerms" placeholder="Napr. 30 dní" oninput="adminMoneyUpdate()">
-    <button id="adminOrderSave" class="secondary" onclick="adminOrderSave()" style="margin-top:10px">Uložiť objednávku</button>
-   </div>
    <div class="entry">
     <h3>Fakturačné údaje odberateľa</h3>
     <label for="jobBillName">Názov firmy</label><input id="jobBillName" maxlength="300">
@@ -1268,35 +1261,48 @@ function jobFinanceRead(input){
 
 const adminMoneyBillingFields={jobBillName:'business_name',jobBillAddress:'address',jobBillVat:'vat_id',jobBillTax:'tax_id',jobBillCompany:'company_id',jobBillEmail:'invoice_email'};
 const jobCustomerKey=j=>String(j.customer||'').trim().toLowerCase().replace(/\s+/g,' ');
-function adminMoneyRateChanges(){return adminMoneyRows.filter(w=>jobFinanceRead(w.input)!==null&&jobFinanceRead(w.input)!==adminMoneyRates.get(w.id));}
+function adminMoneyGroupOrders(jobs){
+ const groups=new Map();
+ for(const job of jobs){
+  const number=String(job.order_number||'').trim();if(!number)continue;
+  const id=JSON.stringify([jobCustomerKey(job),number]);
+  if(!groups.has(id))groups.set(id,{id,order_number:number,project:number,customer:job.customer,members:[]});
+  groups.get(id).members.push(job);
+ }
+ return [...groups.values()].map(g=>{
+  g.members.sort((a,b)=>a.job_number.localeCompare(b.job_number,'sk',{numeric:true})||a.project.localeCompare(b.project,'sk'));
+  g.job_number=[...new Set(g.members.map(j=>j.job_number))].join(', ');
+  g.order_payment_terms=[...new Set(g.members.map(j=>j.order_payment_terms).filter(Boolean))].join(' / ');
+  return g;
+ });
+}
+const adminMoneyRateKey=(job,worker)=>JSON.stringify([String(job),String(worker)]);
+async function adminMoneyFetchAssignments(id){
+ const all=[];for(let i=0;;i+=500){const batch=jobCheck(await db.from('customer_job_days').select('id,source_id,day_date,job_id,report_snapshot').eq('job_id',id).order('id').range(i,i+499));all.push(...batch);if(batch.length<500)return all;}
+}
+function adminMoneyRateChanges(){return adminMoneyRows.filter(w=>jobFinanceRead(w.input)!==null&&jobFinanceRead(w.input)!==adminMoneyRates.get(w.key));}
 function adminBillingDirty(){
  if(!adminBillingLoaded||adminMoneyPay()||!adminMoneyCurrent())return false;
  const b=adminBilling||{business_name:adminMoneyCurrent().customer};
  return Object.entries(adminMoneyBillingFields).some(([id,key])=>$(id).value.trim()!==String(b[key]||''));
 }
-function adminOrderDirty(){
- const j=adminMoneyCurrent();if(!j||adminMoneyPay())return false;
- const raw=$('adminOrderAmount').value.trim(),price=raw===''?null:Number(raw);
- return $('adminOrderNo').value.trim()!==String(j.order_number||'')||price!==(j.order_net_amount==null?null:Number(j.order_net_amount))||$('adminOrderTerms').value.trim()!==String(j.order_payment_terms||'');
-}
 function adminMoneyDirty(){
- return adminMoneyRows.some(w=>w.input.value.trim()!==''?jobFinanceRead(w.input)!==adminMoneyRates.get(w.id):adminMoneyRates.has(w.id))||adminBillingDirty()||adminOrderDirty();
+ return adminMoneyRows.some(w=>w.input.value.trim()!==''?jobFinanceRead(w.input)!==adminMoneyRates.get(w.key):adminMoneyRates.has(w.key))||adminBillingDirty();
 }
 function adminMoneyUpdate(){
  const isPay=adminMoneyPay();let sum=0,complete=adminMoneyLoaded&&adminMoneyRows.length>0,invalid=false;
  for(const w of adminMoneyRows){
   const rate=jobFinanceRead(w.input),hours=isPay?w.original:w.hours;
   const missing=isPay&&w.originalMissing;
-  if((w.input.value.trim()!==''&&rate===null)||(rate===null&&adminMoneyRates.has(w.id)))invalid=true;
+  if((w.input.value.trim()!==''&&rate===null)||(rate===null&&adminMoneyRates.has(w.key)))invalid=true;
   if(missing||(rate===null&&hours>0)){complete=false;w.amount.textContent='—';}else{const cents=jobFinanceCents(hours,rate??0);sum+=cents;w.amount.textContent=jobEuro(cents/100);}
  }
  $('adminMoneyTotal').textContent=(isPay?'Výplata za zákazku: ':'Fakturovaná suma: ')+(complete?jobEuro(sum/100):'—');
  const changes=adminMoneyRateChanges();
  $('adminMoneySaveRates').disabled=adminMoneyBusy||!adminMoneyLoaded||invalid||!changes.length;
  $('jobBillSave').disabled=adminMoneyBusy||!adminBillingLoaded||!adminBillingDirty();
- $('adminOrderSave').disabled=adminMoneyBusy||!adminMoneyCurrent()||!adminOrderDirty();
  const j=adminMoneyCurrent();
- $('adminMoneyPreview').disabled=$('adminMoneyPdf').disabled=isPay||adminMoneyBusy||!complete||invalid||changes.length>0||!adminBillingLoaded||adminBillingDirty()||adminOrderDirty()||!j?.order_number;
+ $('adminMoneyPreview').disabled=$('adminMoneyPdf').disabled=isPay||adminMoneyBusy||!complete||invalid||changes.length>0||!adminBillingLoaded||adminBillingDirty()||!j?.order_number;
 }
 async function adminMoneyFetchRates(table,id){
  const all=[];for(let i=0;;i+=500){const batch=jobCheck(await db.from(table).select('worker_id,rate').eq('job_id',id).order('worker_id').range(i,i+499));all.push(...batch);if(batch.length<500)return all;}
@@ -1304,16 +1310,16 @@ async function adminMoneyFetchRates(table,id){
 async function adminMoneyOpen(preferred=''){
  if(!adminMoneyActive())return;
  const token=++adminMoneyToken,uid=user.id,pay=adminMoneyPay();
- $('adminMoneyTitle').textContent=pay?'Výplaty':'Účtovníčka';
+ $('adminMoneyTitle').textContent=pay?'Výplaty':'Účtovníčka';$('adminMoneyJobLabel').textContent=pay?'Zákazka':'Bestellung / Document No.';
  show('adminMoneyMonthPanel',pay);show('adminAccountingOnly',!pay);show('adminMoneyDetail',false);
  if(pay){if(!$('adminPayMonth').value)$('adminPayMonth').value=new Date().getFullYear()+'-'+String(new Date().getMonth()+1).padStart(2,'0');adminPaySummary();}
- adminMoneyStatus('Načítavam zákazky…');
+ adminMoneyStatus(pay?'Načítavam zákazky…':'Načítavam objednávky…');
  try{
   const jobs=await jobFetch('customer_jobs');if(token!==adminMoneyToken||!adminMoneyActive()||user.id!==uid)return;
-  adminMoneyJobs=jobs;const el=$('adminMoneyJob');el.replaceChildren();const blank=document.createElement('option');blank.value='';blank.textContent='Vyber zákazku';el.append(blank);
-  for(const j of [...jobs].sort((a,b)=>a.project.localeCompare(b.project,'sk')||a.job_number.localeCompare(b.job_number,'sk',{numeric:true}))){const o=document.createElement('option');o.value=j.id;o.textContent=j.project+' · '+j.job_number+' · '+j.customer;el.append(o);}
-  el.value=jobs.some(j=>String(j.id)===preferred)?preferred:'';
-  adminMoneyStatus(jobs.length?'':'Zatiaľ nie sú vytvorené zákazky.');
+  adminMoneyJobs=pay?jobs:adminMoneyGroupOrders(jobs);const el=$('adminMoneyJob');el.replaceChildren();const blank=document.createElement('option');blank.value='';blank.textContent=pay?'Vyber zákazku':'Vyber číslo objednávky';el.append(blank);
+  for(const j of [...adminMoneyJobs].sort((a,b)=>pay?(a.project.localeCompare(b.project,'sk')||a.job_number.localeCompare(b.job_number,'sk',{numeric:true})):(a.order_number.localeCompare(b.order_number,'sk',{numeric:true})||a.customer.localeCompare(b.customer,'sk')))){const o=document.createElement('option');o.value=j.id;o.textContent=pay?j.project+' · '+j.job_number+' · '+j.customer:j.order_number+(adminMoneyJobs.some(other=>other.id!==j.id&&other.order_number===j.order_number)?' · '+j.customer:'');el.append(o);}
+  el.value=adminMoneyJobs.some(j=>String(j.id)===preferred)?preferred:'';
+  adminMoneyStatus(adminMoneyJobs.length?'':pay?'Zatiaľ nie sú vytvorené zákazky.':'Zatiaľ nie sú uložené objednávky.');
   if(el.value)await adminMoneySelect(true);
  }catch(e){if(token===adminMoneyToken)adminMoneyStatus('Chyba načítania: '+e.message,true);}
 }
@@ -1325,41 +1331,45 @@ async function adminMoneyReload(){
 async function adminMoneySelect(force=false){
  if(!adminMoneyActive()||adminMoneyBusy)return;
  const desired=$('adminMoneyJob').value;
- if(!force&&adminMoneyDirty()&&!await miniConfirm('Neuložené zmeny sa zahodia. Pokračovať?','Zmeniť zákazku')){$('adminMoneyJob').value=adminMoneyId;return;}
+ if(!force&&adminMoneyDirty()&&!await miniConfirm('Neuložené zmeny sa zahodia. Pokračovať?',adminMoneyPay()?'Zmeniť zákazku':'Zmeniť objednávku')){$('adminMoneyJob').value=adminMoneyId;return;}
  const token=++adminMoneyToken,uid=user.id,pay=adminMoneyPay();
  adminMoneyId=desired;adminMoneyRows=[];adminMoneyRates=new Map();adminMoneyLoaded=false;adminBilling=null;adminBillingLoaded=false;
  $('adminMoneyRows').replaceChildren();$('adminMoneyTotal').textContent='';show('adminMoneyDetail',!!adminMoneyCurrent());adminMoneyUpdate();
  const j=adminMoneyCurrent();if(!j){adminMoneyStatus('');return;}
- $('adminMoneyJobName').textContent=j.project;
- $('adminMoneyJobMeta').textContent='Číslo zákazky: '+j.job_number+' · '+j.customer;
- $('adminOrderNo').value=j.order_number||'';$('adminOrderAmount').value=j.order_net_amount??'';$('adminOrderTerms').value=j.order_payment_terms||'';
+ $('adminMoneyJobName').textContent=pay?j.project:j.order_number;
+ $('adminMoneyJobMeta').textContent=pay?'Číslo zákazky: '+j.job_number+' · '+j.customer:j.customer+' · '+j.members.length+' '+(j.members.length===1?'zákazka':j.members.length<5?'zákazky':'zákaziek');
+ const members=pay?[j]:j.members;
  for(const id of Object.keys(adminMoneyBillingFields)){$(id).value='';$(id).oninput=adminMoneyUpdate;}
  $('jobBillStatus').textContent='';adminMoneyStatus('Načítavam hodiny a sadzby…');adminMoneyLock(true);
  try{
-  const [assignments,reports,people,rates,billing]=await Promise.all([
-   (async()=>{const a=[];for(let i=0;;i+=500){const batch=jobCheck(await db.from('customer_job_days').select('id,source_id,day_date,job_id,report_snapshot').eq('job_id',j.id).order('id').range(i,i+499));a.push(...batch);if(batch.length<500)return a;}})(),
-   jobFetch('timesheets'),jobFetch('profiles'),adminMoneyFetchRates(pay?'customer_job_pay_rates':'customer_job_rates',j.id),
+  const [memberData,reports,people,billing]=await Promise.all([
+   Promise.all(members.map(async member=>{const [assignments,rates]=await Promise.all([adminMoneyFetchAssignments(member.id),adminMoneyFetchRates(pay?'customer_job_pay_rates':'customer_job_rates',member.id)]);return {member,assignments,rates};})),
+   jobFetch('timesheets'),jobFetch('profiles'),
    pay?Promise.resolve({data:null,error:null}):db.from('mini_customer_billing').select('*').eq('customer_key',jobCustomerKey(j)).maybeSingle()
   ]);
   if(token!==adminMoneyToken||!adminMoneyActive()||user.id!==uid||desired!==adminMoneyId)return;
   const pm=new Map(people.map(p=>[String(p.id),p.full_name]));
   const weeks=reports.map(v=>({id:String(v.id),worker_id:String(v.worker_id),name:pm.get(String(v.worker_id))||'Neznámy pracovník',originalDays:toDays(v)}));
-  const rows=assignments.map(jobSnapshot).filter(Boolean),group=jobFinanceGroup(rows,weeks);
+  const groups=memberData.map(({member,assignments,rates})=>{const rows=assignments.map(jobSnapshot).filter(Boolean);return {member,rates,rows,assignmentCount:assignments.length,group:jobFinanceGroup(rows,weeks)};});
   if(!pay){
    if(billing.error){$('jobBillStatus').textContent='Údaje odberateľa sa nepodarilo načítať: '+billing.error.message;}
    else{adminBilling=billing.data;adminBillingLoaded=true;const b=adminBilling||{business_name:j.customer};for(const [id,key] of Object.entries(adminMoneyBillingFields))$(id).value=b[key]||'';$('jobBillStatus').textContent=adminBilling?'Uložené údaje odberateľa.':'Zatiaľ bez fakturačných údajov. Doplň ich tu alebo pošli objednávku do ChatGPT.';}
   }
-  if(rows.length!==assignments.length||group.missing){adminMoneyStatus('Niektoré priradenia nemajú uložené hodiny alebo identitu. Skontroluj spoločný výkaz.',true);adminMoneyUpdate();return;}
-  if(!rows.length){adminMoneyStatus('Najprv priraď hodiny v spoločnej zákazke.');adminMoneyUpdate();return;}
-  adminMoneyRates=new Map(rates.map(r=>[String(r.worker_id),Number(r.rate)]));
-  for(const w of group.workers){
+  if(groups.some(g=>g.rows.length!==g.assignmentCount||g.group.missing)){adminMoneyStatus('Niektoré priradenia nemajú uložené hodiny alebo identitu. Skontroluj spoločný výkaz.',true);adminMoneyUpdate();return;}
+  for(const {member,group,rates} of groups){
+   if(!pay){const heading=document.createElement('h3');heading.textContent=member.project+' · '+member.job_number;$('adminMoneyRows').append(heading);}
+   if(!group.workers.length){const empty=document.createElement('p');empty.className='muted';empty.textContent='Zatiaľ bez priradených hodín.';$('adminMoneyRows').append(empty);continue;}
+   for(const r of rates)adminMoneyRates.set(adminMoneyRateKey(member.id,r.worker_id),Number(r.rate));
+   for(const w of group.workers){
+    w.jobId=member.id;w.key=adminMoneyRateKey(member.id,w.id);
    const line=document.createElement('div');line.className='admin-money-row';
    const label=document.createElement('div'),name=document.createElement('b'),caption=document.createElement('small');name.textContent=w.name;
    caption.textContent=pay?(w.originalMissing?'Originál nedostupný':w.original+' h originál'):(w.hours+' h admin');label.append(name,caption);
-   const input=document.createElement('input');input.type='number';input.inputMode='decimal';input.min='0';input.max='99999999.99';input.step='0.01';input.placeholder='€/h';input.setAttribute('aria-label',(pay?'Sadzba na vyplatenie – ':'Sadzba pre odberateľa – ')+w.name);if(adminMoneyRates.has(w.id))input.value=String(adminMoneyRates.get(w.id));
+   const input=document.createElement('input');input.type='number';input.inputMode='decimal';input.min='0';input.max='99999999.99';input.step='0.01';input.placeholder='€/h';input.setAttribute('aria-label',(pay?'Sadzba na vyplatenie – ':'Sadzba pre odberateľa – ')+w.name);if(adminMoneyRates.has(w.key))input.value=String(adminMoneyRates.get(w.key));
    const amount=document.createElement('b');w.input=input;w.amount=amount;input.oninput=adminMoneyUpdate;line.append(label,input,amount);$('adminMoneyRows').append(line);adminMoneyRows.push(w);
   }
-  adminMoneyLoaded=true;adminMoneyUpdate();adminMoneyStatus(pay?'Zadaj sadzbu na vyplatenie v €/h. Pracovník uvidí svoj výpočet v mesačnom prehľade.':'Zadaj sadzbu pre odberateľa v €/h. Výpočet je z administrátorských hodín.');
+  }
+  adminMoneyLoaded=true;adminMoneyUpdate();adminMoneyStatus(adminMoneyRows.length?(pay?'Zadaj sadzbu na vyplatenie v €/h. Pracovník uvidí svoj výpočet v mesačnom prehľade.':'Zadaj sadzby pre odberateľa. Celková suma je za celú objednávku.'):'Najprv priraď hodiny v spoločnej zákazke.');
  }catch(e){if(token===adminMoneyToken&&adminMoneyActive())adminMoneyStatus('Chyba načítania: '+e.message,true);}
  finally{if(token===adminMoneyToken)adminMoneyLock(false);}
 }
@@ -1367,23 +1377,13 @@ async function adminMoneySaveRates(){
  if(!adminMoneyActive()||adminMoneyBusy||!adminMoneyLoaded)return;
  adminMoneyUpdate();if($('adminMoneySaveRates').disabled)return;
  const j=adminMoneyCurrent(),token=adminMoneyToken,pay=adminMoneyPay();
- const changes=adminMoneyRateChanges().map(w=>({job_id:j.id,worker_id:w.id,rate:jobFinanceRead(w.input)}));
+ const changes=adminMoneyRateChanges().map(w=>({job_id:w.jobId,worker_id:w.id,rate:jobFinanceRead(w.input)}));
  adminMoneyLock(true);adminMoneyStatus('Ukladám sadzby…');
  try{
-  const result=jobCheck(await db.from(pay?'customer_job_pay_rates':'customer_job_rates').upsert(changes,{onConflict:'job_id,worker_id'}).select('worker_id,rate'));
+  const result=jobCheck(await db.from(pay?'customer_job_pay_rates':'customer_job_rates').upsert(changes,{onConflict:'job_id,worker_id'}).select('job_id,worker_id,rate'));
   if(result.length!==changes.length)throw Error('Uloženie nebolo potvrdené.');
-  if(token===adminMoneyToken){for(const r of result)adminMoneyRates.set(String(r.worker_id),Number(r.rate));adminMoneyStatus('Sadzby uložené.');if(pay)adminPaySummary();}
+  if(token===adminMoneyToken){for(const r of result)adminMoneyRates.set(adminMoneyRateKey(r.job_id,r.worker_id),Number(r.rate));adminMoneyStatus('Sadzby uložené.');if(pay)adminPaySummary();}
  }catch(e){if(token===adminMoneyToken)adminMoneyStatus('Sadzby sa neuložili: '+e.message,true);}
- finally{if(token===adminMoneyToken)adminMoneyLock(false);}
-}
-async function adminOrderSave(){
- if(!adminMoneyActive()||adminMoneyPay()||adminMoneyBusy||!adminMoneyCurrent())return;
- const j=adminMoneyCurrent(),token=adminMoneyToken,raw=$('adminOrderAmount').value.trim();
- if(raw!==''&&!$('adminOrderAmount').validity.valid){adminMoneyStatus('Zadaj platnú cenu objednávky.',true);return;}
- const payload={order_number:$('adminOrderNo').value.trim(),order_net_amount:raw===''?null:Number(raw),order_payment_terms:$('adminOrderTerms').value.trim()};
- adminMoneyLock(true);
- try{const r=jobCheck(await db.from('customer_jobs').update(payload).eq('id',j.id).select('id'));if(r.length!==1)throw Error('Uloženie nebolo potvrdené.');if(token===adminMoneyToken){Object.assign(j,payload);adminMoneyStatus('Objednávka uložená.');}}
- catch(e){if(token===adminMoneyToken)adminMoneyStatus('Objednávka sa neuložila: '+e.message,true);}
  finally{if(token===adminMoneyToken)adminMoneyLock(false);}
 }
 async function adminBillingSave(){
@@ -1397,19 +1397,19 @@ async function adminBillingSave(){
 }
 function adminMoneyMarkup(j,total,billing){
  const b=billing||{},extra=[['Fakturačná adresa',b.address],['IČ DPH / USt-IdNr.',b.vat_id],['DIČ / Steuernummer',b.tax_id],['IČO / registračné číslo',b.company_id],['E-mail na faktúry',b.invoice_email],['Splatnosť',j.order_payment_terms]].filter(([,v])=>v).map(([k,v])=>'<b>'+k+':</b> '+esc(v).replace(/\n/g,'<br>')+'<br>').join('');
- return `<div class="report-head"><div><h2>MiNi Technik</h2></div><img class="report-logo" alt="MiNi Technik" src="${$('mainLogo').src}"></div><p class="job-meta"><b>Odberateľ:</b> ${esc(b.business_name||j.customer)}<br>${extra}<b>Číslo zákazky:</b> ${esc(j.job_number)}<br><b>Číslo objednávky:</b> ${esc(j.order_number)}</p><p style="font-size:22px;border-top:2px solid #ff8500;padding-top:16px"><b>Celková suma: ${jobEuro(total/100)}</b></p>`;
+ return `<div class="report-head"><div><h2>MiNi Technik</h2></div><img class="report-logo" alt="MiNi Technik" src="${$('mainLogo').src}"></div><p class="job-meta"><b>Odberateľ:</b> ${esc(b.business_name||j.customer)}<br>${extra}<b>Čísla zákaziek:</b> ${esc(j.job_number)}<br><b>Číslo objednávky:</b> ${esc(j.order_number)}</p><p style="font-size:22px;border-top:2px solid #ff8500;padding-top:16px"><b>Celková suma: ${jobEuro(total/100)}</b></p>`;
 }
 async function adminMoneyOutput(pdf){
  if(!adminMoneyActive()||adminMoneyPay()||adminMoneyBusy)return;
  adminMoneyUpdate();if($('adminMoneyPdf').disabled)return;
- const j=adminMoneyCurrent(),total=adminMoneyRows.reduce((n,w)=>n+jobFinanceCents(w.hours,adminMoneyRates.get(w.id)??0),0),node=document.createElement('div');
+ const j=adminMoneyCurrent(),total=adminMoneyRows.reduce((n,w)=>n+jobFinanceCents(w.hours,adminMoneyRates.get(w.key)??0),0),node=document.createElement('div');
  node.className='job-report';node.innerHTML=adminMoneyMarkup(j,total,adminBilling);
  if(!pdf){node.style.cssText='background:white;padding:16px;overflow:auto;flex:1;min-height:0';documentPreview('Náhľad',node);return;}
  adminMoneyLock(true);
  try{await pdfLibraries();node.style.cssText='position:fixed;left:-10000px;top:0;width:740px;padding:20px;background:white;color:#171717';document.body.append(node);
  const logo=node.querySelector('img');if(logo?.decode)await logo.decode().catch(()=>{});
  const canvas=await html2canvas(node,{scale:2,backgroundColor:'#fff'}),doc=new window.jspdf.jsPDF(),width=Math.min(190,277*canvas.width/canvas.height);
- doc.addImage(canvas.toDataURL('image/jpeg',.95),'JPEG',10,10,width,canvas.height*width/canvas.width);doc.save('Suma_'+String(j.project||'Zakazka').replace(/[^\p{L}\p{N}_. -]/gu,'_')+'.pdf');
+ doc.addImage(canvas.toDataURL('image/jpeg',.95),'JPEG',10,10,width,canvas.height*width/canvas.width);doc.save('Suma_'+String(j.order_number||'Objednavka').replace(/[^\p{L}\p{N}_. -]/gu,'_')+'.pdf');
  }catch(e){adminMoneyStatus('PDF: '+e.message,true);}finally{node.remove();adminMoneyLock(false);}
 }
 async function adminPaySummary(){
