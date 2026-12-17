@@ -51,6 +51,13 @@
 #jobs .job-remove-row button{flex-shrink:0}
 #jobs #jobRemovePanel summary{cursor:pointer;font-weight:700}
 @media(max-width:480px){#jobs .job-week-table{font-size:12px}#jobs .job-week-table th,#jobs .job-week-table td{padding:7px 2px}#jobs .job-week-table .job-day-status{font-size:10px}}
+/* Finančný podklad – iba v administračnom spoločnom výkaze. */
+#jobFinance .job-rate-line{display:grid;grid-template-columns:minmax(0,1fr) 92px minmax(70px,auto);gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid #ddd}
+#jobFinance .job-rate-line input{min-width:0;width:100%;margin:0;padding:8px}
+#jobFinance .job-rate-line span:last-child{text-align:right;font-weight:700;overflow-wrap:anywhere}
+#jobFinance .job-rate-line small{display:block;color:#555;margin-top:3px}
+#jobFinance .job-rate-total{font-size:19px;font-weight:700;margin:14px 0}
+#jobFinance .row{flex-wrap:wrap}
 /* Nástenka – samostatný prvok, nemení vzhľad výkazov. */
 #miniNotices h2{margin:0;font-size:21px}
 #miniNotices h3{margin:14px 0 8px;font-size:16px}
@@ -124,6 +131,14 @@
 </div>
 <div id="jobReportScreen" class="hidden">
  <div class="row"><button class="secondary" onclick="jobGo('detail')">Späť na zákazku</button><button id="jobPdfBtn" onclick="jobOutput(true)" disabled>PDF</button></div>
+ <section id="jobFinance" class="entry" style="margin-top:16px">
+  <h3>Podklad pre účtovníčku</h3>
+  <p class="muted">Sadzba za hodinu práce aj cesty. Sadzby sa automaticky ukladajú po opustení políčka.</p>
+  <div id="jobFinanceRows"></div>
+  <p id="jobFinanceTotal" class="job-rate-total"></p>
+  <p id="jobFinanceStatus" class="muted" role="status" aria-live="polite"></p>
+  <div class="row"><button id="jobFinancePreview" class="secondary" onclick="jobFinanceOutput(false)" disabled>Náhľad</button><button id="jobFinancePdf" onclick="jobFinanceOutput(true)" disabled>PDF pre účtovníčku</button><button id="jobFinanceReload" class="secondary" onclick="jobFinanceLoad()">Obnoviť sadzby</button></div>
+ </section>
  <div id="jobReportBody" class="job-report" style="margin-top:16px"></div>
  <details id="jobRemovePanel" class="entry hidden"><summary>Odobrať priradené dni</summary><div id="jobRemoveBody"></div></details>
 </div>
@@ -196,7 +211,7 @@ function sum(){const a=hours();$('sum').textContent=`Spolu: ${a.reduce((s,d)=>s+
 function reset(){creatingMissing=false;if($('week'))$('week').disabled=false;if($('reset'))$('reset').textContent='Nový výkaz';editing=null;editingWorker=null;editingWeek=null;adminSource=null;$('editorTitle').textContent='Týždenný výkaz';$('editorSource').textContent='';show('editorSource',false);show('adminCompanyWrap',false);$('adminCompany').value='';$('save').textContent='Uložiť výkaz';$('week').value=monday((()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')})());buildDays()}
 async function loadProfile(){const r=await db.from('profiles').select('*').eq('id',user.id).maybeSingle();if(r.error)throw r.error;profile=r.data;return profile}
 async function refresh(){
- miniNoticeReset();
+ miniNoticeReset();jobFinanceReset();
  const s=await db.auth.getUser();user=s.data.user;show('auth',!user);show('app',!!user);
  if(!user){selectedWorkerMonth='';profile=null;records=[];editing=null;editingWorker=null;editingWeek=null;adminSource=null;show('detail',false);show('editor',false);$('detailbody').replaceChildren();show('print',false);$('print').replaceChildren();msg('Prihláste sa.');return}
  await loadProfile();$('userlabel').textContent=profile?.full_name||user.email;
@@ -353,6 +368,8 @@ async function printReport(v){let node;try{await pdfLibraries();node=document.cr
 
 async function loadUsers(){try{let r=await db.from('profiles').select('*').order('full_name');if(r.error)throw r.error;$('users').innerHTML='';r.data.forEach(p=>{let d=document.createElement('div');d.className='entry';d.innerHTML=`<b>${esc(p.full_name||p.id)}</b><p>${p.approved===true||p.status==='approved'?'Schválený':'Čaká na schválenie'}</p>`;let b=document.createElement('button');b.textContent='Schváliť';b.disabled=p.approved===true||p.status==='approved';b.onclick=async()=>{let z=await db.from('profiles').update({approved:true}).eq('id',p.id);if(z.error)msg(z.error.message,true);else loadUsers()};d.append(b);$('users').append(d)})}catch(e){msg(e.message,true)}}
 async function tab(name){
+ if(view==='jobs'&&jobFinanceBusy)return;
+ if(view==='jobs')jobFinanceReset();
  const isAdmin=profile?.role==='admin';
  if(isAdmin&&name==='mine')name='all';
  if(!isAdmin&&['all','users','jobs'].includes(name))name='mine';
@@ -891,6 +908,7 @@ function jobWorkerOverview(jobId){
  (originalMissing?'<small style="color:#a30000">Niektoré pôvodné výkazy nie sú dostupné.</small>':'');
 }
 function jobRenderScreen(){
+ jobFinanceReset();
  for(const [screen,id] of Object.entries({home:'jobHome',form:'jobForm',list:'jobList',detail:'jobDetail',assign:'jobAssign',report:'jobReportScreen'}))show(id,jobScreen===screen);
  const j=jobCurrent();
  if(jobScreen==='list'){
@@ -906,7 +924,7 @@ function jobRenderScreen(){
   const rows=jobSavedRows(),totals=jobTotals(rows);
   $('jobDetailInfo').innerHTML='<h3>'+esc(j.project)+'</h3><p class="job-meta-line"><b>Odberateľ:</b> '+esc(j.customer)+'</p><p class="job-meta-line"><b>Číslo zákazky:</b> '+esc(j.job_number)+'</p><p class="job-meta-line"><b>Číslo objednávky:</b> '+esc(j.order_number)+'</p><p><b>Priradené:</b> '+jobOwnAssignments().length+' dní · '+totals.work+' h práce / '+totals.travel+' h cesty</p>';
  }else if(jobScreen==='assign'&&j){$('jobAssignName').textContent=j.project;jobRenderWorkers();}
- else if(jobScreen==='report'&&j){jobRenderReport();}
+ else if(jobScreen==='report'&&j){jobRenderReport();jobFinanceLoad();}
 }
 function jobOpenNew(){
  if(!jobCanUse()||jobBusy)return;
@@ -1001,7 +1019,7 @@ async function jobAssignSelected(days){
  if(days.some(d=>jobAssignment(d)||d.work_hours+d.travel_hours<=0)){jobStatus('Niektoré dni už boli priradené. Obnov výkazy.',true);return;}
  jobLock(true);
  try{
-  const payload=days.map(d=>({job_id:id,source_id:d.source_id,day_date:d.day_date,report_snapshot:{name:d.name,billing_number:d.billing_number,work_hours:d.work_hours,travel_hours:d.travel_hours}}));
+  const payload=days.map(d=>({job_id:id,source_id:d.source_id,day_date:d.day_date,report_snapshot:{name:d.name,worker_id:d.worker_id,billing_number:d.billing_number,work_hours:d.work_hours,travel_hours:d.travel_hours}}));
   // INSERT (nie UPSERT): databázová unikátnosť zabráni duplicitám aj prepísaniu inej zákazky.
   const rows=jobCheck(await db.from('customer_job_days').insert(payload).select('id'));
   if(rows.length!==payload.length)throw Error('Nie všetky priradenia boli potvrdené. Obnov výkazy.');
@@ -1011,7 +1029,7 @@ async function jobAssignSelected(days){
 function jobSnapshot(a){
  const s=a.report_snapshot;if(!s||typeof s!=='object'||Array.isArray(s)||typeof s.name!=='string'||typeof s.billing_number!=='string'||s.work_hours==null||s.travel_hours==null)return null;
  const work=Number(s.work_hours),travel=Number(s.travel_hours);if(!Number.isFinite(work)||!Number.isFinite(travel)||work<0||travel<0)return null;
- return {id:a.id,source_id:String(a.source_id),day_date:a.day_date,name:s.name,billing_number:s.billing_number,work_hours:work,travel_hours:travel};
+ return {id:a.id,source_id:String(a.source_id),day_date:a.day_date,name:s.name,worker_id:typeof s.worker_id==='string'?s.worker_id:'',billing_number:s.billing_number,work_hours:work,travel_hours:travel};
 }
 function jobSavedRows(){return jobOwnAssignments().map(jobSnapshot).filter(Boolean).sort(jobSort);}
 function jobReport(){
@@ -1052,7 +1070,7 @@ async function jobRemove(a){
 // Celý týždeň (vrátane nulových dní) z administrátorskej verzie.
 // Číslo sa preberá z admin verzie, s pôvodnou hodnotou ako náhradou.
 function jobSourceDays(original,edited,name){
- return toDays({...original,...(edited||{})}).map((d,i)=>({...d,billing_number:String(edited?.['project_'+cols[i]]??'').trim()||String(original['project_'+cols[i]]??'').trim(),source_id:String(original.id),name:name||'Meno nie je dostupné'}));
+ return toDays({...original,...(edited||{})}).map((d,i)=>({...d,billing_number:String(edited?.['project_'+cols[i]]??'').trim()||String(original['project_'+cols[i]]??'').trim(),source_id:String(original.id),worker_id:String(original.worker_id),name:name||'Meno nie je dostupné'}));
 }
 
 function jobNumberCompare(a,b){
@@ -1156,6 +1174,98 @@ async function jobOutput(pdf){
   }
   doc.save((String(j.project||'').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').trim()||'Zakazka')+'.pdf');
  }catch(e){jobStatus('PDF: '+e.message,true)}finally{if(pdf)node?.remove();jobLock(false)}
+}
+
+// Sadzby sa ukladajú oddelene od zákazníckych výkazov aj od mesačných sadzieb.
+let jobFinanceToken=0,jobFinanceRates=new Map(),jobFinanceWorkers=[],jobFinanceReady=false,jobFinanceBusy=false;
+const jobEuro=n=>n.toLocaleString('sk-SK',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
+const jobFinanceActive=()=>jobCanUse()&&jobScreen==='report'&&!!jobCurrent();
+function jobFinanceReset(){
+ jobFinanceToken++;jobFinanceRates=new Map();jobFinanceWorkers=[];jobFinanceReady=false;jobFinanceBusy=false;
+ $('jobFinanceRows').replaceChildren();$('jobFinanceTotal').textContent='';$('jobFinanceStatus').textContent='';
+ $('jobFinancePreview').disabled=$('jobFinancePdf').disabled=true;
+}
+function jobFinanceStatus(s,err=false){$('jobFinanceStatus').textContent=s;$('jobFinanceStatus').className=err?'error':'muted';}
+function jobFinanceGroup(rows,weeks){
+ const workers=new Map(),source=new Map(weeks.map(w=>[String(w.id),w]));let missing=0;
+ for(const row of rows){
+  const w=source.get(row.source_id),id=row.worker_id||w?.worker_id;
+  if(!id){missing++;continue;}
+  const r=workers.get(id)||{id,name:w?.name||row.name,hours:0};
+  r.hours+=row.work_hours+row.travel_hours;workers.set(id,r);
+ }
+ return {workers:[...workers.values()].sort((a,b)=>a.name.localeCompare(b.name,'sk')||a.id.localeCompare(b.id)),missing};
+}
+function jobFinanceCents(hours,rate){return Math.round((hours*Math.round(rate*100))+1e-8);}
+function jobFinanceRead(input){
+ const raw=input.value.trim();if(!raw||input.validity.badInput||!input.validity.valid)return null;
+ const n=Number(raw);return Number.isFinite(n)&&n>=0&&n<=99999999.99?Math.round(n*100)/100:null;
+}
+function jobFinanceUpdate(){
+ let total=0,complete=jobFinanceReady&&jobFinanceWorkers.length>0,dirty=false;
+ for(const w of jobFinanceWorkers){
+  const rate=jobFinanceRead(w.input),saved=jobFinanceRates.get(w.id);
+  if(rate===null){complete=false;w.amount.textContent='—';}else{const cents=jobFinanceCents(w.hours,rate);total+=cents;w.amount.textContent=jobEuro(cents/100);}
+  if(rate!==saved){if(rate!==null||saved!==undefined)dirty=true;}
+ }
+ $('jobFinanceTotal').textContent=complete?'Celková suma: '+jobEuro(total/100):'Celková suma: —';
+ $('jobFinancePreview').disabled=$('jobFinancePdf').disabled=!complete||dirty||jobFinanceBusy||jobBusy;
+}
+async function jobFinanceLoad(){
+ if(!jobFinanceActive()||jobBusy||jobFinanceBusy)return;
+ jobFinanceReset();const token=jobFinanceToken,uid=user.id,j=jobCurrent();
+ jobFinanceStatus('Načítavam sadzby…');
+ const rows=jobSavedRows(),group=jobFinanceGroup(rows,jobWeeks);
+ if(rows.length!==jobOwnAssignments().length||group.missing){jobFinanceStatus('Niektoré priradenia nemajú uložené hodiny alebo identitu pracovníka. Podklad nie je možné bezpečne vypočítať.',true);return;}
+ if(!rows.length){jobFinanceStatus('Najprv priraď hodiny pracovníkov.');return;}
+ try{
+  let rates=[];
+  for(let offset=0;;offset+=500){const batch=jobCheck(await db.from('customer_job_rates').select('worker_id,rate').eq('job_id',j.id).order('worker_id').range(offset,offset+499));rates.push(...batch);if(batch.length<500)break;}
+  if(token!==jobFinanceToken||!jobFinanceActive()||user.id!==uid||!jobSame(jobSelected,j.id))return;
+  jobFinanceRates=new Map(rates.map(r=>[String(r.worker_id),Number(r.rate)]));
+  const root=$('jobFinanceRows');
+  const head=document.createElement('div');head.className='job-rate-line';head.innerHTML='<b>Pracovník / hodiny</b><b>€/h</b><b>Suma</b>';root.append(head);
+  for(const w of group.workers){
+   const line=document.createElement('div');line.className='job-rate-line';
+   const label=document.createElement('div'),name=document.createElement('b'),hours=document.createElement('small');name.textContent=w.name;hours.textContent=w.hours.toLocaleString('sk-SK',{maximumFractionDigits:4})+' h';label.append(name,hours);
+   const input=document.createElement('input');input.type='number';input.inputMode='decimal';input.min='0';input.max='99999999.99';input.step='0.01';input.placeholder='€/h';input.setAttribute('aria-label','Hodinová sadzba – '+w.name);
+   if(jobFinanceRates.has(w.id))input.value=String(jobFinanceRates.get(w.id));
+   const amount=document.createElement('span');w.input=input;w.amount=amount;jobFinanceWorkers.push(w);
+   input.oninput=jobFinanceUpdate;input.onchange=()=>jobFinanceSave(w);line.append(label,input,amount);root.append(line);
+  }
+  jobFinanceReady=true;jobFinanceUpdate();jobFinanceStatus('Sadzby sú viazané na túto zákazku.');
+ }catch(e){if(token===jobFinanceToken&&jobFinanceActive()&&user.id===uid)jobFinanceStatus('Sadzby sa nepodarilo načítať. Skontroluj aktualizačný SQL kód v Supabase a stlač Obnoviť sadzby. ('+e.message+')',true);}
+}
+async function jobFinanceSave(w){
+ if(!jobFinanceActive()||!jobFinanceReady||jobFinanceBusy||jobBusy)return;
+ const rate=jobFinanceRead(w.input),saved=jobFinanceRates.get(w.id);
+ if(rate===null){w.input.value=saved===undefined?'':String(saved);jobFinanceUpdate();jobFinanceStatus('Zadaj platnú sadzbu s najviac dvoma desatinnými miestami.',true);return;}
+ if(rate===saved){jobFinanceUpdate();return;}
+ const token=jobFinanceToken,uid=user.id,j=jobCurrent();jobFinanceBusy=true;jobLock(true);jobFinanceStatus('Ukladám sadzbu…');
+ try{
+  const result=jobCheck(await db.from('customer_job_rates').upsert({job_id:j.id,worker_id:w.id,rate},{onConflict:'job_id,worker_id'}).select('worker_id,rate'));
+  if(result.length!==1||Number(result[0].rate)!==rate)throw Error('Uloženie nebolo potvrdené.');
+  if(token===jobFinanceToken&&jobFinanceActive()&&user.id===uid){jobFinanceRates.set(w.id,rate);jobFinanceStatus('Sadzba uložená: '+w.name);}
+ }catch(e){if(token===jobFinanceToken&&jobFinanceActive()&&user.id===uid){w.input.value=saved===undefined?'':String(saved);jobFinanceStatus('Sadzba sa neuložila: '+e.message,true);}}
+ finally{if(token===jobFinanceToken){jobFinanceBusy=false;jobLock(false);jobFinanceUpdate();}else if(jobBusy)jobLock(false);}
+}
+function jobFinanceMarkup(j,total){
+ return `<div class="report-head"><div><h2>MiNi Technik</h2><b>PODKLAD PRE ÚČTOVNÍČKU</b></div><img class="report-logo" alt="MiNi Technik" src="${$('mainLogo').src}"></div><p class="job-meta"><b>Odberateľ:</b> ${esc(j.customer)}<br><b>Číslo zákazky:</b> ${esc(j.job_number)}<br><b>Číslo objednávky:</b> ${esc(j.order_number)}</p><p style="font-size:22px;border-top:2px solid #ff8500;padding-top:16px"><b>Celková suma: ${jobEuro(total/100)}</b></p>`;
+}
+async function jobFinanceOutput(pdf){
+ if(!jobFinanceActive()||!jobFinanceReady||jobBusy||jobFinanceBusy)return;
+ jobFinanceUpdate();if($('jobFinancePdf').disabled)return;
+ const j=jobCurrent(),total=jobFinanceWorkers.reduce((sum,w)=>sum+jobFinanceCents(w.hours,jobFinanceRates.get(w.id)),0);
+ const node=document.createElement('div');node.className='job-report';node.innerHTML=jobFinanceMarkup(j,total);
+ if(!pdf){node.style.cssText='background:white;padding:16px;overflow:auto;flex:1;min-height:0';documentPreview('Podklad pre účtovníčku',node);return;}
+ jobLock(true);
+ try{
+  await pdfLibraries();node.style.cssText='position:fixed;left:-10000px;top:0;width:740px;padding:20px;background:white;color:#171717';document.body.append(node);
+  const logo=node.querySelector('img');if(logo?.decode)await logo.decode().catch(()=>{});
+  const canvas=await html2canvas(node,{scale:2,backgroundColor:'#fff'}),doc=new window.jspdf.jsPDF();
+  const width=Math.min(190,277*canvas.width/canvas.height);doc.addImage(canvas.toDataURL('image/jpeg',.95),'JPEG',10,10,width,canvas.height*width/canvas.width);
+  const name=String(j.project||'Zakazka').replace(/[^\p{L}\p{N}_. -]/gu,'_');doc.save('Podklad_pre_uctovnicku_'+name+'.pdf');
+ }catch(e){jobFinanceStatus('PDF: '+e.message,true);}finally{node.remove();jobLock(false);jobFinanceUpdate();}
 }
 
 // Adresné pokyny (izolované od výkazov a fakturácie).
