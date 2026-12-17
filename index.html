@@ -1034,14 +1034,15 @@ function jobRenderWeek(){
  w.days.map((d,i)=>{
   const a=jobAssignment(d),own=a&&jobSame(a.job_id,jobSelected),nonzero=d.work_hours+d.travel_hours>0||((w.originalDays[i]?.work_hours||0)+(w.originalDays[i]?.travel_hours||0)>0);
   const other=a&&!own?jobRows.find(j=>jobSame(j.id,a.job_id)):null;
-  let text=own?'Priradené':a?'Iná zákazka: '+(other?.project||'zákazka'):'';
-  const saved=own&&jobSnapshot(a);
+  let text=own?'Priradené':a?'Priradené v: '+(other?.project||'inej zákazke')+' – klikni na fajku pre presun':'';
+  const saved=a&&jobSnapshot(a);
   if(saved&&(saved.work_hours!==d.work_hours||saved.travel_hours!==d.travel_hours||saved.billing_number!==d.billing_number))text+=' · uložené '+saved.work_hours+' h / '+saved.travel_hours+' h';
   if(!nonzero&&!a)text='Bez hodín';
   const value=d.project||d.billing_number||'—',number=d.billing_number&&d.billing_number!==value?'<small class="job-day-status">Číslo: '+esc(d.billing_number)+'</small>':'';
-  return '<tr class="'+(own?'job-assigned':a?'job-other':'')+'"><td>'+labels[i]+'<br>'+esc(invoiceDate(d.day_date))+'</td><td>'+esc(value)+number+(text?'<small class="job-day-status">'+esc(text)+'</small>':'')+'</td><td class="job-center">'+d.work_hours+' h</td><td class="job-center">'+d.travel_hours+' h</td><td class="job-center"><input class="job-choice" type="checkbox" data-index="'+i+'" aria-label="Priradiť '+esc(invoiceDate(d.day_date))+'" '+(own?'checked ':'')+(!nonzero||a?'disabled':'')+'></td></tr>';
+  return '<tr class="'+(own?'job-assigned':a?'job-other':'')+'"><td>'+labels[i]+'<br>'+esc(invoiceDate(d.day_date))+'</td><td>'+esc(value)+number+(text?'<small class="job-day-status">'+esc(text)+'</small>':'')+'</td><td class="job-center">'+d.work_hours+' h</td><td class="job-center">'+d.travel_hours+' h</td><td class="job-center"><input class="'+(a&&!own?'job-transfer':'job-choice')+'" type="checkbox" data-index="'+i+'" aria-label="'+(a&&!own?'Presunúť ':'Priradiť ')+esc(invoiceDate(d.day_date))+'" '+(a?'checked ':'')+((own||(!a&&!nonzero))?'disabled':'')+'></td></tr>';
  }).join('')+'</tbody></table><p><b>Spolu týždeň: '+totals.work+' h práce, '+totals.travel+' h cesty</b></p>'+
  '<div class="row"><button id="jobSelectAll" class="secondary" type="button">Označiť voľné dni</button><button id="jobClearSelection" class="secondary" type="button">Zrušiť výber</button></div><p id="jobSelectionSummary" class="job-choice-summary"></p><button id="jobAssignBtn" type="button" style="width:100%" disabled>Uložiť vybrané dni</button>';
+ root.querySelectorAll('.job-transfer').forEach(box=>{box.onclick=e=>{e.preventDefault();const d=w.days[Number(box.dataset.index)],a=jobAssignment(d);if(a)jobTransferDay(a);};});
  const boxes=[...root.querySelectorAll('.job-choice:not(:disabled)')];
  const selected=()=>boxes.filter(b=>b.checked).map(b=>w.days[Number(b.dataset.index)]);
  const update=()=>{
@@ -1054,6 +1055,22 @@ function jobRenderWeek(){
  $('jobSelectAll').onclick=()=>{boxes.forEach(b=>b.checked=true);update();};
  $('jobClearSelection').onclick=()=>{boxes.forEach(b=>b.checked=false);update();};
  $('jobAssignBtn').onclick=()=>jobAssignSelected(selected());update();
+}
+async function jobTransferDay(a){
+ const target=jobCurrent(),source=jobRows.find(j=>jobSame(j.id,a.job_id));
+ if(!jobCanUse()||jobBusy||!target||!source||jobSame(source.id,target.id))return;
+ const uid=user.id,oldJob=source.id,newJob=target.id,d=jobSnapshot(a);
+ if(!d){jobStatus('Priradenie nemá uložené hodiny. Presun nie je možný.',true);return;}
+ jobLock(true);
+ try{
+  const label=j=>j.project+' ('+j.job_number+')';
+  const ok=await miniConfirm(d.name+' – '+invoiceDate(a.day_date)+'\n'+d.work_hours+' h práce / '+d.travel_hours+' h cesty\n\nZ: '+label(source)+'\nDo: '+label(target)+'\n\nNaozaj chceš presunúť hodiny do tejto zákazky?','Presun hodín');
+  if(!ok||!jobCanUse()||user.id!==uid||!jobSame(jobSelected,newJob))return;
+  // Update the same record; preserve the saved report and its unique source/day identity.
+  const rows=jobCheck(await db.from('customer_job_days').update({job_id:newJob}).eq('id',a.id).eq('job_id',oldJob).select('id,job_id'));
+  if(rows.length!==1||!jobSame(rows[0].job_id,newJob)){jobStatus('Priradenie sa medzičasom zmenilo. Obnov výkazy.',true);return;}
+  jobLock(false);if(await jobsLoad(false)){jobStatus('Hodiny presunuté do zákazky '+target.project+'.');toastSuccess('Hodiny úspešne presunuté');}
+ }catch(e){jobStatus('Presun zlyhal: '+e.message,true);}finally{if(jobBusy)jobLock(false);}
 }
 async function jobAssignSelected(days){
  if(!jobCanUse()||jobBusy||!jobCurrent()||!days.length)return;
