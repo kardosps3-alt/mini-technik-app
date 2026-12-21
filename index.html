@@ -1226,7 +1226,7 @@ async function jobOutput(pdf){
    const w=Math.min(190,277*c.width/c.height);
    doc.addImage(c.toDataURL('image/jpeg',.95),'JPEG',10,10,w,c.height*w/c.width);
   }
-  doc.save((String(j.project||'').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').trim()||'Zakazka')+'.pdf');
+  doc.save((String(j.job_number||'').trim().replace(/[<>:"/\\|?*\x00-\x1f]/g,'-')||'Zakazka')+'.pdf');
  }catch(e){jobStatus('PDF: '+e.message,true)}finally{if(pdf)node?.remove();jobLock(false)}
 }
 
